@@ -158,13 +158,50 @@ const ETIQUETAS_HTML_PERMITIDAS = new Set([
 
 const ENLACE_SEGURO = /^(https?:\/\/|mailto:)/i
 
+/** Estilos presentacionales seguros que conservan la maquetación del correo. */
+const ESTILOS_PERMITIDOS = new Set([
+  'color', 'background-color', 'font-size', 'font-family', 'font-weight',
+  'font-style', 'text-align', 'text-decoration', 'line-height',
+  'letter-spacing', 'white-space', 'vertical-align',
+  'width', 'max-width', 'min-width', 'height',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+  'border-color', 'border-width', 'border-style', 'border-collapse', 'border-spacing',
+])
+
+const ATRIBUTOS_POR_ETIQUETA: Record<string, string[]> = {
+  a: ['href', 'style'],
+  table: ['align', 'border', 'cellpadding', 'cellspacing', 'width', 'bgcolor', 'style'],
+  td: ['align', 'valign', 'colspan', 'rowspan', 'width', 'bgcolor', 'style'],
+  th: ['align', 'valign', 'colspan', 'rowspan', 'width', 'bgcolor', 'style'],
+}
+
+function estiloSeguro(valor: string): string {
+  return valor
+    .split(';')
+    .map((declaracion) => {
+      const separador = declaracion.indexOf(':')
+      if (separador < 0) return ''
+      const propiedad = declaracion.slice(0, separador).trim().toLowerCase()
+      const contenido = declaracion.slice(separador + 1).trim()
+      if (!ESTILOS_PERMITIDOS.has(propiedad) || !contenido || contenido.length > 200) return ''
+      if (/url\(|expression|javascript|@import|behavior|-moz-binding/i.test(contenido)) return ''
+      return `${propiedad}: ${contenido}`
+    })
+    .filter(Boolean)
+    .join('; ')
+}
+
 /**
  * Versión HTML de un correo, saneada para mostrarla inline.
  *
  * No ejecuta scripts ni carga recursos: se eliminan las etiquetas peligrosas,
- * todos los atributos salvo `href` de los enlaces seguros, y las imágenes se
- * sustituyen por texto. Las etiquetas desconocidas se desenvolvieron para no
- * perder el contenido; no se valida el correo original, solo se muestra.
+ * los atributos de evento y los estilos no presentacionales. Se conservan los
+ * estilos inline seguros (colores, padding, bordes, anchos) porque muchos
+ * correos usan tablas anidadas para maquetar y sin ellos se ve una rejilla.
+ * Las imágenes remotas se sustituyen por texto; las etiquetas desconocidas se
+ * desenvolvieron para no perder contenido.
  */
 export function htmlSeguro(
   cuerpo: string,
@@ -191,8 +228,21 @@ export function htmlSeguro(
       return
     }
 
-    const enlace = nodo.getAttribute('href')
-    Array.from(nodo.attributes).forEach((atributo) => nodo.removeAttribute(atributo.name))
+    const originales = new Map<string, string>()
+    Array.from(nodo.attributes).forEach((atributo) => {
+      originales.set(atributo.name.toLowerCase(), atributo.value)
+      nodo.removeAttribute(atributo.name)
+    })
+
+    const permitidos = [...(ATRIBUTOS_POR_ETIQUETA[etiqueta] ?? []), 'style']
+    permitidos.forEach((nombre) => {
+      if (nombre === 'href') return
+      const valor = originales.get(nombre)
+      if (valor === undefined) return
+      nodo.setAttribute(nombre, nombre === 'style' ? estiloSeguro(valor) : valor)
+    })
+
+    const enlace = originales.get('href')
     if (etiqueta === 'a' && enlace && ENLACE_SEGURO.test(enlace.trim())) {
       nodo.setAttribute('href', enlace.trim())
       nodo.setAttribute('rel', 'noopener noreferrer')

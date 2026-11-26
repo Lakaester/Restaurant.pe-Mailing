@@ -329,11 +329,20 @@ Se acepta texto libre con sufijo `.restaurant.pe`; no hay catálogo oficial de s
 
 ### 16.2 Verificación
 
-- **66/66 pruebas** en `cose-atenciones` (6 nuevas: saneado HTML y detección de imagen raster).
+- **67/67 pruebas** en `cose-atenciones` (7 nuevas: saneado HTML, estilos inline seguros y detección de imagen raster).
 - `oxlint`: 0 errores; `stylelint` del tema: 0 errores; type-check dirigido al módulo: 0 errores en archivos C.O.S.E. (quedan los 2 diagnósticos de `shared/` por falta de `@types/node`).
 - Módulos servidos por Vite compilados: el componente contiene `vista-previa`, `msg-toggle` y `htmlSeguro`; CSS con las nuevas reglas.
 - **Pendiente:** la comprobación visual final en navegador quedó bloqueada por el entorno: tras el reinicio del servidor la SPA queda en «Loading failed» y el navegador devuelve 400 en `/api/v1/users/me`, mientras `curl` contra el mismo servidor responde 200. No es un error de código; requiere repetir la revisión con el navegador reconnectado.
 
-### 16.3 Límite
+### 16.3 Ajuste tras la revisión del 26/11
+
+El primer render se veía como una rejilla porque el correo de GitHub usa tablas anidadas y el CSS global ponía borde y padding a cada celda, mientras el saneado eliminaba los estilos inline del propio correo. Se corrigió:
+
+- `htmlSeguro()` conserva estilos inline **presentacionales** (colores, padding, bordes, anchos, alineación) con lista blanca y rechaza `url()`, `expression`, `behavior`, posicionamiento y cualquier propiedad no permitida.
+- Se conservan atributos de maquetación seguros (`align`, `valign`, `cellpadding`, `cellspacing`, `width`, `colspan`, `rowspan`, `bgcolor`).
+- `href` inseguro no se restaura (`javascript:` queda fuera).
+- El CSS de `td/th` ya no dibuja bordes ni padding globales; solo aplican los estilos inline del correo.
+
+### 16.4 Límite
 
 Es presentación en la vista C.O.S.E.; no modifica artículos guardados ni el núcleo de Zammad. El saneado es de lista blanca y no valida la intención del correo original.

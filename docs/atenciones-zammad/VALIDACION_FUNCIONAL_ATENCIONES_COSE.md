@@ -408,6 +408,8 @@ Es texto libre con sufijo `.restaurant.pe`; no hay catálogo de subdominios cone
 | Tipografía +2,5 px | 118 reglas `font-size` del tema actualizadas; cuerpo 12,5 → 15 px, base 11 → 13,5 px |
 | HTML saneado | 4 pruebas nuevas: conserva `p/b`, elimina `script/style`, rechaza `onclick` y `javascript:`, bloquea imágenes remotas, desenrolla etiquetas desconocidas |
 | Miniaturas | 2 pruebas nuevas: reconoce PNG/JPG/JPEG/GIF/WebP; excluye SVG, HTML, PDF y PFX |
-| Calidad | `vitest` **66/66**, `oxlint` 0 errores, `stylelint` 0 errores, type-check dirigido 0 errores en el módulo |
+| Calidad | `vitest` **67/67**, `oxlint` 0 errores, `stylelint` 0 errores, type-check dirigido 0 errores en el módulo |
 
 **Bloqueo de entorno para la revisión visual final:** tras el reinicio del servidor, la SPA queda en «Loading failed, please try again later» y una petición del navegador a `/api/v1/users/me` devuelve 400 sin cuerpo, mientras `curl` al mismo endpoint responde correctamente. Los módulos compilados por Vite contienen `msg-toggle`, `vista-previa` y `htmlSeguro`, pero **no se pudo confirmar en pantalla** el render ni la carga de la miniatura. Queda pendiente repetir esa comprobación con el navegador reconectado.
+
+**Corrección tras el screenshot del ticket 91044:** el correo de GitHub se veía como una rejilla por el borde/padding global de `td/th` y porque el saneado eliminaba los estilos inline del correo. Se permitieron estilos presentacionales y atributos de maquetación bajo lista blanca, se reforzó el rechazo de `href` inseguro y se retiraron borde/padding globales de celdas. Nueva prueba: conserva `align`, `cellpadding`, `border` y `padding` inline, y rechaza `behavior:url(...)`.

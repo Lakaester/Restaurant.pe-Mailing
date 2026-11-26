@@ -268,4 +268,4 @@ Un cliente puede escribir desde Gmail y pertenecer a `demo.restaurant.pe`. La vi
 
 ### 13.3 Estado
 
-`vitest` **66/66**, `oxlint` y `stylelint` sin errores, type-check dirigido limpio. La comprobación visual final quedó pendiente por un problema de conexión del navegador con el servidor tras el reinicio (la SPA mostraba «Loading failed» mientras `curl` respondía 200); detalle en `VALIDACION_FUNCIONAL_ATENCIONES_COSE.md` §16.
+`vitest` **67/67**, `oxlint` y `stylelint` sin errores, type-check dirigido limpio. Tras el screenshot del correo de GitHub se ajustó el saneado para conservar estilos inline seguros y evitar la rejilla de tablas. La comprobación visual final quedó pendiente por un problema de conexión del navegador con el servidor tras el reinicio (la SPA mostraba «Loading failed» mientras `curl` respondía 200); detalle en `VALIDACION_FUNCIONAL_ATENCIONES_COSE.md` §16.

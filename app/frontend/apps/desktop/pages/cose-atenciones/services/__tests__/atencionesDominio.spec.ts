@@ -175,16 +175,19 @@ describe('textoDeCuerpo', () => {
 
 describe('htmlSeguro', () => {
   const html =
-    '<div style="color:red"><p>Hola <b>Mundo</b></p><script>alert(1)</script>' +
+    '<div style="color:red;position:fixed;background:url(http://x)">' +
+    '<p>Hola <b>Mundo</b></p><script>alert(1)</script>' +
     '<a href="javascript:alert(2)" onclick="x()">enlace</a>' +
     '<img src="https://ejemplo.com/pixel.gif" alt="seguimiento"></div>'
 
   const resultado = htmlSeguro(html, 'text/html')
 
-  it('conserva el formato y elimina scripts y estilos', () => {
+  it('conserva el formato y los estilos presentacionales seguros', () => {
     expect(resultado).toContain('<p>Hola <b>Mundo</b></p>')
     expect(resultado).not.toContain('alert')
-    expect(resultado).not.toContain('style=')
+    expect(resultado).toContain('color: red')
+    expect(resultado).not.toContain('position')
+    expect(resultado).not.toContain('url(')
   })
 
   it('solo permite enlaces seguros y bloquea imágenes remotas', () => {
@@ -192,6 +195,19 @@ describe('htmlSeguro', () => {
     expect(resultado).not.toContain('javascript:')
     expect(resultado).not.toContain('<img')
     expect(resultado).toContain('Imagen externa bloqueada')
+  })
+
+  it('conserva atributos de maquetación y bordes inline del correo', () => {
+    const tabla = htmlSeguro(
+      '<table align="center" cellpadding="0" style="border:1px solid #e1e4e8;behavior:url(x)">' +
+        '<tr><td style="padding:16px">Hola</td></tr></table>',
+      'text/html',
+    )
+    expect(tabla).toContain('align="center"')
+    expect(tabla).toContain('cellpadding="0"')
+    expect(tabla).toContain('border: 1px solid #e1e4e8')
+    expect(tabla).toContain('padding: 16px')
+    expect(tabla).not.toContain('behavior')
   })
 
   it('devuelve vacío para texto plano', () => {
