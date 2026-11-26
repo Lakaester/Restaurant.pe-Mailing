@@ -13,6 +13,7 @@
  */
 
 import { grupoDeEstado, type AtencionFila } from './atencionesDominio.ts'
+import type { AdjuntoSalida } from './adjuntosCose.ts'
 import { zammadRest } from './zammadRest.ts'
 
 export const CAMPO_CLASIFICACION = 'categoria_subcategoria'
@@ -33,6 +34,7 @@ export interface ZammadUsuarioActual {
 export interface ZammadEstado {
   id: number
   name: string
+  state_type?: string
 }
 
 export interface ZammadTicket {
@@ -41,16 +43,30 @@ export interface ZammadTicket {
   title: string
   state_id: number
   state?: string
+  priority_id?: number
+  priority?: string
   owner_id: number
   owner?: string
   customer_id: number
   customer?: string
   group?: string
   create_article_type?: string
+  created_at?: string
   updated_at: string
+  tags?: string[]
   categoria_subcategoria?: string | null
   cose_categoria?: string | null
   dominio?: string | null
+}
+
+/** Resultado de `/users/search` en formato de asignación. */
+export interface ZammadAgente {
+  id: number
+  label?: string
+  value?: string
+  firstname?: string
+  lastname?: string
+  email?: string
 }
 
 export interface ZammadArticulo {
@@ -85,7 +101,9 @@ export interface PaginaTickets {
 
 export const usuarioActual = () => zammadRest<ZammadUsuarioActual>('GET', '/users/me')
 
-export const listarEstados = () => zammadRest<ZammadEstado[]>('GET', '/ticket_states')
+/** `expand=true` aporta `state_type`, necesario para detectar estados cerrados. */
+export const listarEstados = () =>
+  zammadRest<ZammadEstado[]>('GET', '/ticket_states', { query: { expand: true } })
 
 /** Página real de la bandeja. `per_page` está topado a 200 por el backend. */
 export function buscarTickets(
@@ -132,6 +150,45 @@ export async function historialTicket(ticketId: number): Promise<ZammadEntradaHi
   return Array.isArray(respuesta?.history) ? respuesta.history : []
 }
 
+/**
+ * Agentes activos con permiso `ticket.agent`, para el modal de asignación.
+ * `/users/search` devuelve usuarios completos o `{ records }`; se aceptan ambos.
+ */
+export async function listarAgentes(): Promise<ZammadAgente[]> {
+  const respuesta = await zammadRest<ZammadAgente[] | { records?: ZammadAgente[] }>(
+    'GET',
+    '/users/search',
+    { query: { query: '*', permissions: 'ticket.agent', limit: 100, active: true } },
+  )
+  if (Array.isArray(respuesta)) return respuesta
+  return Array.isArray(respuesta?.records) ? respuesta.records : []
+}
+
+/**
+ * Atenciones anteriores del mismo cliente. La búsqueda de Zammad acepta el
+ * selector `customer_id:`; si el índice no devuelve nada, la vista lo muestra
+ * como «sin historial» en lugar de inventar datos.
+ */
+export async function ticketsDeCliente(customerId: number): Promise<ZammadTicket[]> {
+  const respuesta = await zammadRest<
+    PaginaTickets | ZammadTicket[] | { tickets?: ZammadTicket[] }
+  >('GET', '/tickets/search', {
+    query: {
+      query: `customer_id:${customerId}`,
+      expand: true,
+      with_total_count: true,
+      per_page: 10,
+      sort_by: 'updated_at',
+      order_by: 'desc',
+    },
+  })
+  if (Array.isArray(respuesta)) return respuesta
+  const pagina = respuesta as PaginaTickets & { tickets?: ZammadTicket[] }
+  if (Array.isArray(pagina.records)) return pagina.records
+  if (Array.isArray(pagina.tickets)) return pagina.tickets
+  return []
+}
+
 export const actualizarTicket = (ticketId: number, cambios: Record<string, unknown>) =>
   zammadRest<ZammadTicket>('PUT', `/tickets/${ticketId}`, {
     query: { expand: true },
@@ -157,6 +214,8 @@ export const responderCorreo = (params: {
   cuerpo: string
   destinatario: string | null
   asunto: string
+  copia?: string[]
+  adjuntos?: AdjuntoSalida[]
 }) =>
   zammadRest<ZammadArticulo>('POST', '/ticket_articles', {
     body: {
@@ -168,10 +227,18 @@ export const responderCorreo = (params: {
       body: params.cuerpo,
       content_type: 'text/plain',
       ...(params.destinatario ? { to: params.destinatario } : {}),
+      // Zammad guarda las copias como una sola cadena en `cc` y el envío las
+      // propaga tal cual a la cabecera CC del correo saliente.
+      ...(params.copia?.length ? { cc: params.copia.join(', ') } : {}),
+      ...(params.adjuntos?.length ? { attachments: params.adjuntos } : {}),
     },
   })
 
-export const notaInterna = (ticketId: number, cuerpo: string) =>
+export const notaInterna = (
+  ticketId: number,
+  cuerpo: string,
+  adjuntos: AdjuntoSalida[] = [],
+) =>
   zammadRest<ZammadArticulo>('POST', '/ticket_articles', {
     body: {
       ticket_id: ticketId,
@@ -180,6 +247,7 @@ export const notaInterna = (ticketId: number, cuerpo: string) =>
       internal: true,
       body: cuerpo,
       content_type: 'text/plain',
+      ...(adjuntos.length ? { attachments: adjuntos } : {}),
     },
   })
 
@@ -196,6 +264,8 @@ export function filaDeTicket(ticket: ZammadTicket): AtencionFila {
     cliente: ticket.customer ?? '',
     canal: ticket.create_article_type ?? '',
     actualizado: ticket.updated_at,
+    creado: ticket.created_at ?? null,
+    prioridad: ticket.priority ?? null,
     clasificacion: ticket.categoria_subcategoria ?? null,
     categoria: ticket.cose_categoria ?? null,
     dominio: ticket.dominio ?? null,

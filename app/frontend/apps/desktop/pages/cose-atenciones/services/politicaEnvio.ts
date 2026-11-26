@@ -31,19 +31,27 @@ export function modoEnvio(valor: string | null | undefined): ModoEnvio {
 }
 
 /**
- * Decide si se puede enviar. El orden importa: primero la barrera de salida y
- * después las validaciones de contenido, para que el mensaje sea el correcto.
+ * Decide si se puede enviar. El orden importa: primero la barrera de salida,
+ * después el estado del ticket y por último las validaciones de contenido, para
+ * que el mensaje sea el correcto.
  */
 export function decidirEnvio(params: {
   modo: ModoEnvio
   texto: string
   destinatario: string | null | undefined
+  ticketCerrado: boolean
 }): DecisionEnvio {
   if (params.modo !== 'habilitado') {
     return {
       permitido: false,
       motivo:
         'Envío de correo deshabilitado: falta un canal aislado verificado. Use «Nota interna» o habilite la variable indicada en la guía de operación.',
+    }
+  }
+  if (params.ticketCerrado) {
+    return {
+      permitido: false,
+      motivo: 'La atención está cerrada. Reábala para responder por correo.',
     }
   }
   if (!params.destinatario) {

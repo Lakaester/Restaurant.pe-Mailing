@@ -1,26 +1,23 @@
 <!-- Copyright (C) 2012-2026 Zammad Foundation, https://zammad-foundation.org/ -->
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { useSessionStore } from '#shared/stores/session.ts'
+
+import { conteoAtenciones } from './contadoresAtenciones.ts'
 
 const { user } = useSessionStore()
 
 const route = useRoute()
 
 // Navegación de producto C.O.S.E. Vive en el shell para que las etiquetas sean
-// legibles aunque el rail nativo de Zammad esté colapsado.
+// legibles aunque el rail nativo de Zammad esté oculto. Solo los dos módulos
+// habilitados: SLA, tablero y base de conocimiento no forman parte de la vista.
 const navegacion = [
-  { texto: __('Atenciones'), to: '/desktop/', rutas: ['CoseAtenciones'] },
-  { texto: __('SLA'), to: '/desktop/cose/sla', rutas: ['CoseSla'] },
-  { texto: __('Visión general'), to: '/desktop/dashboard', rutas: ['Dashboard'] },
-  {
-    texto: __('Base de conocimiento'),
-    to: '/desktop/knowledge-base',
-    rutas: ['KnowledgeBase'],
-  },
+  { texto: __('Atenciones'), to: '/desktop/', rutas: ['CoseAtenciones'], externa: false },
+  { texto: __('Configuración'), to: '/#manage', rutas: [], externa: true },
 ]
 
 const esActiva = (item: { rutas: string[] }) => item.rutas.includes(String(route.name ?? ''))
@@ -34,51 +31,13 @@ interface Contador {
   color: string
 }
 
-const contadores = ref<Contador[]>([
-  { etiqueta: 'Abiertas', valor: null, color: 'primary' },
-  { etiqueta: 'Pendientes', valor: null, color: 'warning' },
-  { etiqueta: 'Cerradas', valor: null, color: 'success' },
+// Los conteos los publica la bandeja ya cargada, así que la cabecera y los
+// chips muestran el mismo número. Sin bandeja cargada se muestra «—».
+const contadores = computed<Contador[]>(() => [
+  { etiqueta: 'Abiertas', valor: conteoAtenciones.value?.abiertos ?? null, color: 'primary' },
+  { etiqueta: 'Pendientes', valor: conteoAtenciones.value?.pendientes ?? null, color: 'warning' },
+  { etiqueta: 'Cerradas', valor: conteoAtenciones.value?.cerrados ?? null, color: 'success' },
 ])
-
-// El buscador de esta instancia solo resuelve `*`; los selectores por estado
-// devuelven 0. Se cuenta sobre la página real (tope 200) sin inventar datos.
-const consultarContadores = async () => {
-  const respuesta = await fetch(
-    '/api/v1/tickets/search?query=*&per_page=200&with_total_count=true',
-    { headers: { Accept: 'application/json' }, credentials: 'same-origin' },
-  )
-  if (!respuesta.ok) throw new Error(String(respuesta.status))
-  const datos = await respuesta.json()
-  const tickets: Array<{ state_id?: number }> = Array.isArray(datos) ? datos : (datos.records ?? [])
-
-  const porEstado = (ids: number[]) =>
-    tickets.filter((ticket) => ids.includes(Number(ticket.state_id))).length
-
-  const valores = [porEstado([1, 2]), porEstado([3, 6]), porEstado([4])]
-  contadores.value.forEach((contador, indice) => {
-    contador.valor = valores[indice]
-  })
-}
-
-const cargarContadores = async () => {
-  try {
-    await consultarContadores()
-    return
-  } catch {
-    // El backend puede tardar en el primer arranque; se reintenta una vez.
-    await new Promise((listo) => setTimeout(listo, 2000))
-  }
-
-  try {
-    await consultarContadores()
-  } catch {
-    contadores.value.forEach((contador) => {
-      contador.valor = null
-    })
-  }
-}
-
-onMounted(cargarContadores)
 </script>
 
 <template>
@@ -92,7 +51,11 @@ onMounted(cargarContadores)
         </div>
       </div>
 
-      <div class="cose-header__indicadores" aria-label="Indicadores de atención">
+      <div
+        class="cose-header__indicadores"
+        aria-label="Indicadores de atención"
+        title="Conteo de las atenciones cargadas en la bandeja"
+      >
         <span v-for="contador in contadores" :key="contador.etiqueta" class="cose-header__chip">
           <i class="cose-header__punto" :class="`cose-header__punto--${contador.color}`" />
           <b>{{ contador.valor === null ? '—' : contador.valor }}</b>
@@ -117,15 +80,24 @@ onMounted(cargarContadores)
     </header>
 
     <nav class="cose-nav" aria-label="Navegación principal C.O.S.E.">
-      <RouterLink
-        v-for="item in navegacion"
-        :key="item.to"
-        :to="item.to"
-        class="cose-nav__item"
-        :class="{ 'cose-nav__item--activo': esActiva(item) }"
-      >
-        {{ item.texto }}
-      </RouterLink>
+      <template v-for="item in navegacion" :key="item.to">
+        <a
+          v-if="item.externa"
+          :href="item.to"
+          class="cose-nav__item"
+          :class="{ 'cose-nav__item--activo': esActiva(item) }"
+        >
+          {{ item.texto }}
+        </a>
+        <RouterLink
+          v-else
+          :to="item.to"
+          class="cose-nav__item"
+          :class="{ 'cose-nav__item--activo': esActiva(item) }"
+        >
+          {{ item.texto }}
+        </RouterLink>
+      </template>
     </nav>
   </div>
 </template>

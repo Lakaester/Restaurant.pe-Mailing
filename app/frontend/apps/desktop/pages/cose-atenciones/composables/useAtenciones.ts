@@ -7,6 +7,8 @@
 
 import { computed, reactive, ref } from 'vue'
 
+import { conteoAtenciones } from '#desktop/components/layout/cose/contadoresAtenciones.ts'
+
 import {
   actualizarTicket,
   articulosTicket,
@@ -16,29 +18,36 @@ import {
   emailCliente,
   filaDeTicket,
   historialTicket,
+  listarAgentes,
   listarEstados,
   notaInterna,
   registrarDominio,
   responderCorreo,
   TAMANO_PAGINA,
+  ticketsDeCliente,
   usuarioActual,
+  type ZammadAgente,
   type ZammadArticulo,
   type ZammadEntradaHistorial,
   type ZammadEstado,
   type ZammadTicket,
   type ZammadUsuarioActual,
 } from '../services/atencionesApi.ts'
+import { calcularPrioridadCose } from '../services/prioridadCose.ts'
 import {
   buscarSubcategoria,
   contarPorGrupo,
-  dominioDeCliente,
+  dominioNegocioValido,
+  esEstadoCerrado,
   filtrarAtenciones,
   hayPaginaSiguiente,
-  normalizarDominio,
+  requisitosDeCierre,
   type AtencionFila,
   type FiltrosAtencion,
+  type FaltanteCierre,
 } from '../services/atencionesDominio.ts'
 import { decidirEnvio, modoEnvio, type ModoEnvio } from '../services/politicaEnvio.ts'
+import type { AdjuntoSalida } from '../services/adjuntosCose.ts'
 import { ZammadRestError } from '../services/zammadRest.ts'
 
 export function useAtenciones(valorEnvio: string | undefined = undefined) {
@@ -70,13 +79,60 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
   const errorOperacion = ref<string | null>(null)
   const mensajeOperacion = ref<string | null>(null)
 
+  const agentes = ref<ZammadAgente[]>([])
+  const cargandoAgentes = ref(false)
+  const ticketsCliente = ref<ZammadTicket[]>([])
+  const cargandoCliente = ref(false)
+  const clienteCargado = ref(false)
+  const errorCliente = ref<string | null>(null)
+
   const filasVisibles = computed(() => filtrarAtenciones(filas.value, filtros, yo.value?.id ?? null))
   const conteos = computed(() => contarPorGrupo(filas.value))
-  const dominio = computed(() => dominioDeCliente(emailCli.value))
+
+  /**
+   * Publica el conteo que consume la cabecera del shell. Se hace sobre las
+   * mismas filas que muestra la bandeja para que ambas cifras coincidan.
+   */
+  function publicarConteos() {
+    conteoAtenciones.value = contarPorGrupo(filas.value)
+  }
   const hayMas = computed(() => hayPaginaSiguiente(filas.value.length, total.value))
   const idEstadoCerrado = computed(
     () => estados.value.find((e) => e.name.trim().toLowerCase() === 'closed')?.id ?? null,
   )
+  const idEstadoAbierto = computed(
+    () => estados.value.find((e) => e.name.trim().toLowerCase() === 'open')?.id ?? null,
+  )
+
+  /**
+   * Estado real del ticket abierto. Preferimos el tipo de estado (viene de
+   * `/ticket_states?expand=true`); si aún no se cargó, cae al nombre.
+   */
+  const ticketCerrado = computed(() => {
+    const actual = ticket.value
+    if (!actual) return false
+    const estado = estados.value.find((e) => e.id === actual.state_id)
+    return esEstadoCerrado(estado ?? { name: actual.state })
+  })
+
+  /** Lo que impide cerrar: lo consume la guía del compositor. */
+  const faltantesCierre = computed<FaltanteCierre[]>(
+    () => requisitosDeCierre(ticket.value).faltantes,
+  )
+
+  /** Prioridad operativa calculada con datos reales; nunca con plazos SLA. */
+  const prioridad = computed(() => {
+    const actual = ticket.value
+    if (!actual) return null
+    return calcularPrioridadCose({
+      prioridad: actual.priority,
+      estado: actual.state ?? '',
+      creado: actual.created_at,
+      propietarioId: actual.owner_id ?? null,
+      clasificado: Boolean(actual.categoria_subcategoria),
+      reincidente: ticketsCliente.value.filter((t) => t.id !== actual.id).length > 0,
+    })
+  })
 
   function mensajeDe(error: unknown): string {
     if (error instanceof ZammadRestError) {
@@ -86,6 +142,33 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
       return error.message
     }
     return error instanceof Error ? error.message : 'Error inesperado'
+  }
+
+  async function cargarAgentes() {
+    if (agentes.value.length || cargandoAgentes.value) return
+    cargandoAgentes.value = true
+    try {
+      agentes.value = await listarAgentes()
+    } catch (error) {
+      errorOperacion.value = mensajeDe(error)
+    } finally {
+      cargandoAgentes.value = false
+    }
+  }
+
+  async function cargarCliente360(forzar = false) {
+    const actual = ticket.value
+    if (!actual || cargandoCliente.value || (clienteCargado.value && !forzar)) return
+    cargandoCliente.value = true
+    errorCliente.value = null
+    try {
+      ticketsCliente.value = await ticketsDeCliente(actual.customer_id)
+      clienteCargado.value = true
+    } catch (error) {
+      errorCliente.value = mensajeDe(error)
+    } finally {
+      cargandoCliente.value = false
+    }
   }
 
   /** Carga la primera página de la bandeja. */
@@ -103,6 +186,7 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
       pagina.value = 1
       total.value = pagina1.total_count ?? pagina1.records.length
       filas.value = pagina1.records.map(filaDeTicket)
+      publicarConteos()
     } catch (error) {
       errorBandeja.value = mensajeDe(error)
     } finally {
@@ -123,6 +207,7 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
       filas.value = [...filas.value, ...nuevas]
       pagina.value = siguiente
       total.value = resultado.total_count ?? total.value
+      publicarConteos()
     } catch (error) {
       errorBandeja.value = mensajeDe(error)
     } finally {
@@ -161,6 +246,9 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
     errorDetalle.value = null
     mensajeOperacion.value = null
     errorOperacion.value = null
+    ticketsCliente.value = []
+    clienteCargado.value = false
+    errorCliente.value = null
     if (id === null) return
     cargandoDetalle.value = true
     await cargarDetalle(id)
@@ -192,10 +280,11 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
       modo: envio.value,
       texto,
       destinatario: emailCli.value,
+      ticketCerrado: ticketCerrado.value,
     })
   }
 
-  const responder = (texto: string) => {
+  const responder = (texto: string, opciones: { copia?: string[]; adjuntos?: AdjuntoSalida[] } = {}) => {
     const actual = ticket.value
     if (!actual) return Promise.resolve(false)
     const decision = decidirRespuesta(texto)
@@ -209,18 +298,20 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
         cuerpo: texto,
         destinatario: emailCli.value,
         asunto: `Re: ${actual.title}`,
+        copia: opciones.copia,
+        adjuntos: opciones.adjuntos,
       }),
     )
   }
 
-  const agregarNota = (texto: string) => {
+  const agregarNota = (texto: string, adjuntos: AdjuntoSalida[] = []) => {
     const actual = ticket.value
     if (!actual) return Promise.resolve(false)
     if (!texto.trim()) {
       errorOperacion.value = 'La nota no puede estar vacía.'
       return Promise.resolve(false)
     }
-    return operar('Nota interna guardada', () => notaInterna(actual.id, texto))
+    return operar('Nota interna guardada', () => notaInterna(actual.id, texto, adjuntos))
   }
 
   const asignarAMi = () => {
@@ -235,10 +326,39 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
     return operar('Asignación', () => actualizarTicket(actual.id, { owner_id: usuarioId }))
   }
 
+  function textoFaltantes(faltantes: FaltanteCierre[]): string {
+    const etiquetas: Record<FaltanteCierre, string> = {
+      clasificacion: 'clasificar la atención',
+      dominio: 'vincular el dominio',
+    }
+    return faltantes.map((f) => etiquetas[f]).join(' y ')
+  }
+
   const cambiarEstado = (idEstado: number) => {
     const actual = ticket.value
     if (!actual) return Promise.resolve(false)
+    const destino = estados.value.find((e) => e.id === idEstado)
+    if (esEstadoCerrado(destino) || (destino == null && idEstado === idEstadoCerrado.value)) {
+      const faltantes = faltantesCierre.value
+      if (faltantes.length) {
+        errorOperacion.value = `No se puede cerrar: falta ${textoFaltantes(faltantes)}.`
+        return Promise.resolve(false)
+      }
+    }
     return operar('Cambio de estado', () => actualizarTicket(actual.id, { state_id: idEstado }))
+  }
+
+  /** Reabrir es siempre posible y no depende de la clasificación ni del dominio. */
+  const reabrir = () => {
+    const actual = ticket.value
+    if (!actual || !ticketCerrado.value) return Promise.resolve(false)
+    if (idEstadoAbierto.value === null) {
+      errorOperacion.value = 'Zammad no tiene un estado «open» configurado.'
+      return Promise.resolve(false)
+    }
+    return operar('Reapertura', () =>
+      actualizarTicket(actual.id, { state_id: idEstadoAbierto.value! }),
+    )
   }
 
   const resolver = () => {
@@ -267,9 +387,10 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
   const guardarDominio = (valor: string) => {
     const actual = ticket.value
     if (!actual) return Promise.resolve(false)
-    const limpio = normalizarDominio(valor)
+    const limpio = dominioNegocioValido(valor)
     if (!limpio) {
-      errorOperacion.value = 'Dominio no válido. Ejemplo: restaurante.com.pe'
+      errorOperacion.value =
+        'Dominio de negocio no válido. Use un subdominio de restaurant.pe, por ejemplo demo.restaurant.pe. El correo del remitente no define el vínculo.'
       return Promise.resolve(false)
     }
     return operar('Dominio', () => registrarDominio(actual.id, limpio))
@@ -290,10 +411,19 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
     errorBandeja,
     seleccionadoId,
     ticket,
+    ticketCerrado,
+    faltantesCierre,
     emailCli,
-    dominio,
     articulos,
     historial,
+    prioridad,
+    agentes,
+    cargandoAgentes,
+    ticketsCliente,
+    cargandoCliente,
+    errorCliente,
+    cargarAgentes,
+    cargarCliente360,
     cargandoDetalle,
     errorDetalle,
     operando,
@@ -308,6 +438,7 @@ export function useAtenciones(valorEnvio: string | undefined = undefined) {
     asignarAMi,
     asignarA,
     cambiarEstado,
+    reabrir,
     resolver,
     clasificar,
     guardarDominio,

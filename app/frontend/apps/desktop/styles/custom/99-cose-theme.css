@@ -400,3 +400,22 @@ button:focus-visible {
 :root:not([data-theme="dark"]) [data-zammad-target='CommonButton']:focus-visible {
   outline-color: var(--cose-brand);
 }
+
+/* -------------------------------------------------------------------------
+   8. Shell C.O.S.E. — Atenciones a ancho completo.
+      La vista trae sus propias tres columnas (bandeja 288 px, conversación y
+      panel 340–520 px). El rail nativo de Zammad solo se oculta en esta ruta:
+      el resto de rutas conserva su navegación intacta y, si algún día se
+      vuelve a abrir, el layout sigue funcionando sin cambios de núcleo.
+
+      El anclaje usa los ids reales del layout (`#primary-sidebar` junto a
+      `#main-content[data-zammad-target]`), porque el contenedor del weave no
+      conserva atributos de prueba en el build de desarrollo.
+   ------------------------------------------------------------------------- */
+#primary-sidebar:has(+ #main-content[data-zammad-target='CoseAtenciones']) {
+  display: none !important;
+}
+
+div:has(> #main-content[data-zammad-target='CoseAtenciones']) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}

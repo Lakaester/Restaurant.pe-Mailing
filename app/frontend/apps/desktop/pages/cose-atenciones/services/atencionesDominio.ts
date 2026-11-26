@@ -30,6 +30,8 @@ export interface AtencionFila {
   cliente: string
   canal: string
   actualizado: string
+  creado?: string | null
+  prioridad?: string | null
   clasificacion: string | null
   categoria: string | null
   dominio: string | null
@@ -40,6 +42,21 @@ export function grupoDeEstado(nombre: string): GrupoEstado {
   if (estado === 'closed' || estado === 'merged' || estado === 'removed') return 'cerrados'
   if (estado.startsWith('pending')) return 'pendientes'
   return 'abiertos'
+}
+
+const TIPOS_ESTADO_CERRADOS = new Set(['closed', 'merged', 'removed'])
+
+/**
+ * Detecta un estado cerrado por su tipo (que viene de `/ticket_states?expand=true`).
+ * Si el backend no aporta el tipo, cae al nombre del estado; así un estado
+ * personalizado con tipo `closed` sigue considerándose cerrado.
+ */
+export function esEstadoCerrado(
+  estado: { state_type?: string | null; name?: string | null } | null | undefined,
+): boolean {
+  const tipo = (estado?.state_type ?? '').trim().toLowerCase()
+  if (tipo) return TIPOS_ESTADO_CERRADOS.has(tipo)
+  return grupoDeEstado(estado?.name ?? '') === 'cerrados'
 }
 
 export function filtrarAtenciones(
@@ -69,13 +86,6 @@ export function contarPorGrupo(filas: AtencionFila[]): Record<GrupoEstado, numbe
   return conteo
 }
 
-/** Dominio a partir de un correo. Devuelve cadena vacía si no hay arroba. */
-export function dominioDeCliente(email: string | null | undefined): string {
-  const valor = (email ?? '').trim().toLowerCase()
-  const arroba = valor.lastIndexOf('@')
-  return arroba >= 0 ? valor.slice(arroba + 1) : ''
-}
-
 /**
  * Normaliza un dominio escrito a mano: quita esquema, `www.`, ruta y espacios.
  * Devuelve cadena vacía si no es un dominio con al menos un punto.
@@ -89,6 +99,108 @@ export function normalizarDominio(valor: string | null | undefined): string {
   const etiqueta = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?'
   const patron = new RegExp(`^${etiqueta}(?:\\.${etiqueta})+$`)
   return patron.test(dominio) ? dominio : ''
+}
+
+/**
+ * Dominio de negocio vinculado a una atención.
+ *
+ * El correo del remitente no participa: un cliente puede escribir desde Gmail
+ * y pertenecer a `demo.restaurant.pe`. Por eso solo se acepta un subdominio
+ * dentro de `restaurant.pe`; la raíz no identifica a un negocio concreto.
+ */
+export const DOMINIO_RAIZ = 'restaurant.pe'
+
+export function dominioNegocioValido(valor: string | null | undefined): string {
+  const dominio = normalizarDominio(valor)
+  const sufijo = `.${DOMINIO_RAIZ}`
+  if (!dominio.endsWith(sufijo)) return ''
+  const subdominio = dominio.slice(0, -sufijo.length)
+  return subdominio ? dominio : ''
+}
+
+export type FaltanteCierre = 'clasificacion' | 'dominio'
+
+export interface RequisitosCierre {
+  clasificado: boolean
+  dominioVinculado: boolean
+  faltantes: FaltanteCierre[]
+}
+
+/**
+ * Requisitos para cerrar una atención en la vista C.O.S.E.
+ *
+ * La clasificación debe ser el par completo que escribe el botón «Categorizar»
+  * (hoja y categoría padre). El dominio debe ser el de negocio del cliente,
+  * guardado en el ticket y con subdominio de restaurant.pe; el correo con el
+  * que escribió no sirve para vincularlo.
+ */
+export function requisitosDeCierre(
+  ticket: {
+    categoria_subcategoria?: string | null
+    cose_categoria?: string | null
+    dominio?: string | null
+  } | null | undefined,
+): RequisitosCierre {
+  const clasificado = Boolean(
+    (ticket?.categoria_subcategoria ?? '').trim() && (ticket?.cose_categoria ?? '').trim(),
+  )
+  const dominioVinculado = Boolean(dominioNegocioValido(ticket?.dominio))
+  const faltantes: FaltanteCierre[] = []
+  if (!clasificado) faltantes.push('clasificacion')
+  if (!dominioVinculado) faltantes.push('dominio')
+  return { clasificado, dominioVinculado, faltantes }
+}
+
+const ETIQUETAS_HTML_PERMITIDAS = new Set([
+  'p', 'br', 'div', 'span', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'blockquote', 'a',
+])
+
+const ENLACE_SEGURO = /^(https?:\/\/|mailto:)/i
+
+/**
+ * Versión HTML de un correo, saneada para mostrarla inline.
+ *
+ * No ejecuta scripts ni carga recursos: se eliminan las etiquetas peligrosas,
+ * todos los atributos salvo `href` de los enlaces seguros, y las imágenes se
+ * sustituyen por texto. Las etiquetas desconocidas se desenvolvieron para no
+ * perder el contenido; no se valida el correo original, solo se muestra.
+ */
+export function htmlSeguro(
+  cuerpo: string,
+  tipoContenido: string | null | undefined,
+): string {
+  if (!cuerpo) return ''
+  if ((tipoContenido ?? '').trim().toLowerCase() !== 'text/html') return ''
+
+  const documento = new DOMParser().parseFromString(cuerpo, 'text/html')
+  documento
+    .querySelectorAll(
+      'script, style, head, title, noscript, iframe, object, embed, form, input, button, select, textarea, svg, math, video, audio, source, link, meta, base',
+    )
+    .forEach((nodo) => nodo.remove())
+
+  documento.body.querySelectorAll('*').forEach((nodo) => {
+    const etiqueta = nodo.tagName.toLowerCase()
+    if (etiqueta === 'img') {
+      nodo.replaceWith(documento.createTextNode('[Imagen externa bloqueada] '))
+      return
+    }
+    if (!ETIQUETAS_HTML_PERMITIDAS.has(etiqueta)) {
+      nodo.replaceWith(...Array.from(nodo.childNodes))
+      return
+    }
+
+    const enlace = nodo.getAttribute('href')
+    Array.from(nodo.attributes).forEach((atributo) => nodo.removeAttribute(atributo.name))
+    if (etiqueta === 'a' && enlace && ENLACE_SEGURO.test(enlace.trim())) {
+      nodo.setAttribute('href', enlace.trim())
+      nodo.setAttribute('rel', 'noopener noreferrer')
+      nodo.setAttribute('target', '_blank')
+    }
+  })
+
+  return documento.body?.innerHTML ?? ''
 }
 
 /**
@@ -133,8 +245,77 @@ export function textoDeCuerpo(cuerpo: string, tipoContenido: string | null | und
   if (!cuerpo) return ''
   if ((tipoContenido ?? '').toLowerCase() !== 'text/html') return cuerpo
   const documento = new DOMParser().parseFromString(cuerpo, 'text/html')
-  documento.querySelectorAll('style, script, head, title').forEach((nodo) => nodo.remove())
-  return (documento.body?.innerText ?? documento.body?.textContent ?? '').trim()
+  documento.querySelectorAll('style, script, head, title, noscript').forEach((nodo) => nodo.remove())
+
+  // El documento de DOMParser no está renderizado, así que `innerText` no
+  // introduce saltos y los párrafos quedan pegados («ALLÁCristian Arbulú»).
+  // Se marcan los saltos explícitos y los bloques antes de extraer el texto.
+  documento.querySelectorAll('br').forEach((nodo) => nodo.replaceWith('\n'))
+  documento.querySelectorAll('td, th').forEach((nodo) => nodo.append(' '))
+  documento
+    .querySelectorAll(
+      'p, div, li, tr, h1, h2, h3, h4, h5, h6, blockquote, pre, section, article, header, footer',
+    )
+    .forEach((nodo) => nodo.append('\n'))
+
+  return (documento.body?.textContent ?? '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim()
+}
+
+const PATRON_CORREO = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/
+
+/** Correo escrito a mano, normalizado. Cadena vacía si no es válido. */
+export function normalizarCorreo(valor: string | null | undefined): string {
+  const correo = (valor ?? '').trim().replace(/^mailto:/i, '').toLowerCase()
+  return PATRON_CORREO.test(correo) ? correo : ''
+}
+
+const ETIQUETAS_CANAL: Record<string, string> = {
+  email: 'Correo',
+  phone: 'Teléfono',
+  web: 'Web',
+  note: 'Nota',
+  sms: 'SMS',
+  fax: 'Fax',
+  chat: 'Chat',
+  twitter: 'X',
+  facebook: 'Facebook',
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+}
+
+/** Etiqueta legible del canal real del ticket. Nunca se asume «Correo». */
+export function etiquetaCanal(canal: string | null | undefined): string {
+  const valor = (canal ?? '').trim().toLowerCase()
+  if (!valor) return ''
+  return ETIQUETAS_CANAL[valor] ?? valor.charAt(0).toUpperCase() + valor.slice(1)
+}
+
+/** Nombre visible del cliente: nunca deja la línea vacía. */
+export function nombreVisible(
+  nombre: string | null | undefined,
+  email: string | null | undefined,
+): string {
+  const texto = (nombre ?? '').trim()
+  if (texto) return texto
+  return (email ?? '').trim() || 'Cliente sin nombre'
+}
+
+/**
+ * Correo que aporta información aparte del nombre. Cuando el cliente se llama
+ * igual que su correo, se muestra una sola vez y no se duplica en la cabecera.
+ */
+export function correoSeparado(
+  nombre: string | null | undefined,
+  email: string | null | undefined,
+): string {
+  const correo = (email ?? '').trim()
+  if (!correo) return ''
+  return correo.toLowerCase() === (nombre ?? '').trim().toLowerCase() ? '' : correo
 }
 
 export function formatearFecha(valor: string | null | undefined): string {

@@ -4,7 +4,7 @@
 **Repositorio:** `/home/acast/mailing`, rama `main`, HEAD `80e0f313`.
 **Sesión usada:** agente `vcastagnino@restaurant.pe` (id 5, roles Admin + Agent), CSRF de la página, sin credenciales escritas en archivos ni en comandos.
 **Datos de prueba:** ticket **#91009** ("Your meeting recap - Capacitación FE - RD", cliente `<correo-cliente-externo>`, grupo Soporte Especializado).
-**Estado:** **versión candidata verificada parcialmente**. Flujo bandeja → abrir → conversar → adjunto → asignar → dominio → clasificar → nota → estado → resolver **demostrado y persistido**. No se declara plataforma terminada.
+**Estado:** **versión candidata verificada y con envío real demostrado (25/11)**. Flujo bandeja → abrir → conversar → adjunto → asignar → dominio → clasificar → nota → estado → resolver **demostrado y persistido**, además de las reglas de cierre/respuesta (§14). No se declara plataforma terminada.
 
 ---
 
@@ -144,7 +144,7 @@ Las acciones solo muestran éxito tras la respuesta HTTP de Zammad. No se encont
 - `services/politicaEnvio.ts` implementa la barrera. Valor por defecto: **`bloqueado`**. Solo se habilita con `VITE_COSE_ENVIO_CORREO=habilitado` (exacto, sin distinción de mayúsculas).
 - En la UI, la pestaña «Responder por correo» muestra **«bloqueado»** y el botón «Enviar respuesta» queda deshabilitado; el mensaje indica el motivo y ofrece «Nota interna».
 - `decidirEnvio` también exige destinatario y texto antes de permitir el envío.
-- **No se realizó ningún envío.** Los artículos creados en las pruebas son `type=note`, `internal=true`. El ticket sigue teniendo un solo artículo `email`, el original recibido en Zammad.
+- **Estado al 17/11:** no se realizó ningún envío; los artículos creados eran `type=note`. **Actualizado el 25/11:** se ejecutó una prueba real controlada con la variable habilitada (ticket 40). Ver §13. La barrera sigue siendo el valor por defecto.
 - Para habilitar envíos más adelante, hace falta: (1) canal o buzón aislado de pruebas, (2) verificar que el destinatario es controlado, (3) fijar la variable de entorno, (4) ejecutar una sola prueba y confirmar el artículo creado. Hasta entonces la barrera permanece activa.
 
 ---
@@ -239,3 +239,175 @@ Se añadió la transformación global de la identidad C.O.S.E. descrita en `ENTR
 - Apareció un ticket nuevo #91010 en la bandeja (5 tickets en total); no fue creado ni modificado por esta implementación.
 
 Las pruebas y la persistencia del flujo del 17/11 siguen siendo válidas: el cambio fue de presentación y rutas, sin tocar la lógica de negocio ni los contratos de API.
+
+---
+
+## 12. Verificación del 20/11/2026 (shell, layout y pruebas)
+
+| Verificación | Resultado | Evidencia |
+|---|---|---|
+| Suite C.O.S.E. completa | **29/29 aprobadas** (20 dominio + 3 barrera de correo + 6 *weave*) | `vitest run app/frontend/apps/desktop/pages/cose-atenciones app/frontend/apps/desktop/components/layout/cose` |
+| Parches al núcleo | Aplicados en build, archivos del núcleo sin modificar | `build/addonWeave/` y `cose-layout.weave.spec.ts` |
+| Layout a tres columnas | 225 / 210 / 297 / 210 px a 942 px de ancho | Geometría en navegador |
+| Scroll interno por columna | `hilo` 1198/24 y lista 2746/99 (scrollHeight/clientHeight) | Medición en navegador |
+| Panel estrecho | Campos apilados por debajo de 320 px | Inspección visual |
+| Cabecera y navegación | Marca, 21/0/9, usuario, salir y cuatro módulos con estado activo | Navegador y DOM |
+| Rutas por HTTP | `/desktop/` 200 (6,3 s), `/desktop/cose/sla` 200 (0,5 s), login 200 (8,3 s) | `curl` tras reinicio limpio |
+| Navegador con SPA cargada | **No verificable en este equipo** | Ver nota siguiente |
+
+**Nota sobre el navegador (bloqueo de entorno, no de código).** Tras un reinicio limpio de WSL, la pestaña de `/desktop/cose/sla` quedó en «Loading…» mientras el servidor devolvía 200. La captura de red mostró 100 peticiones de módulos Vite completadas con códigos 200 pero con duraciones de hasta 132 s cada una, y carga del sistema de 4,5 sobre 2 vCPU. El proxy de Rails hacia Vite es el cuello de botella con este hardware. No se observó ningún error de consola ni una petición fallida asociada a la ruta SLA. Para repetir la verificación visual hacen falta más CPU/memoria o un build de producción.
+
+**Estado Git al cerrar esta verificación:** rama `cose/personalizaciones`, HEAD `27d33095`, árbol limpio, rama publicada en el remoto privado `github`. No se hizo commit ni push durante las pruebas.
+
+---
+
+## 13. Verificación del 25/11/2026 — shell, compositor y envío real
+
+Esta verificación cierra los bloqueantes reportados: barra lateral nativa, navegación, campo de respuesta, adjuntos (incluidos `.p12`/`.pfx`), copias (CC) y dominio manual. Se hizo sobre WSL reiniciado y servicios levantados de nuevo con `VITE_COSE_ENVIO_CORREO=habilitado`.
+
+### 13.1 Servicios y build
+
+| Comprobación | Resultado |
+|---|---|
+| puma `:3000`, Vite, websocket `:6042`, background worker | Activos (PID 459 / 538 / 540 / 542) |
+| `VITE_COSE_ENVIO_CORREO=habilitado` en el proceso de Vite | Confirmado en `/proc/538/environ`; el valor aparece inlineado en el módulo de la vista |
+| `GET /` y `/desktop/cose/atenciones` | HTTP 200 |
+| Módulos Vite | vista 20 384 B, `adjuntosCose.ts` 13 145 B, CSS 39 294 B; sin errores en el log |
+
+### 13.2 Shell y navegación (navegador, 702 px)
+
+| Comprobación | Resultado |
+|---|---|
+| Barra lateral nativa | `display:none`, ancho 0; rejilla a `702px` |
+| Navegación | `["Atenciones", "Configuración"]` |
+| Contadores | Cabecera `15/0/10` = chips `Abiertas 15 / Pendientes 0 / Cerradas 10` |
+| Aviso de viewport | Zammad muestra el aviso de pantalla estrecha; no impide operar |
+
+### 13.3 Compositor
+
+Ticket de prueba **#91040** (id 40), cliente `vcastagnino@restaurant.pe`:
+
+| Acción | Resultado observado |
+|---|---|
+| Abrir ticket | Asunto, cliente, dominio `restaurant.pe`, badge `Correo` |
+| Añadir CC | Chip `vcastagnino+prueba@restaurant.pe` |
+| Adjuntar | `captura-prueba.png` (70 B) y `certificado-prueba.pfx` (64 B); contador `2/10` |
+| Guardar dominio | «Dominio confirmado por Zammad»; el editor se cierra y el chip queda en `restaurant.pe` |
+| Botón Enviar | Deshabilitado solo con texto vacío; se habilita al escribir |
+
+### 13.4 Envío real y persistencia
+
+| Comprobación | Resultado |
+|---|---|
+| Confirmación UI | «Respuesta enviada por correo confirmado por Zammad» |
+| Artículo | id **41**, `type=email`, `sender=Agent`, `internal=false`, asunto `PRUEBA C.O.S.E. — no responder` |
+| `to` / `cc` | `vcastagnino@restaurant.pe` / `vcastagnino+prueba@restaurant.pe` |
+| Adjuntos | `captura-prueba.png` (`image/png`), `certificado-prueba.pfx` (`application/x-pkcs12`) |
+| Entrega | `delivery_status="success"`, canal 4 (`Google::Account`), `delivery_retry=1` |
+| `.eml` almacenado | `ticket-91040-41.eml` (1818 B): `To`, `Cc`, `MIME-Version: 1.0`, `multipart/mixed`, ambos `filename` y MIME |
+| Retorno | El buzón recibió el correo y Zammad lo importó como artículo 42, prueba de entrega efectiva |
+| Nota interna con adjunto | Artículo `type=note`, `internal=true`, con `nota-interna.png`; renderizada como nota |
+
+El correo se envió **solo a la propia cuenta del solicitante** y con asunto que pide no responder. No se usó un cliente real.
+
+### 13.5 Pruebas y lint
+
+| Comprobación | Comando | Resultado |
+|---|---|---|
+| Vitest del módulo | `vitest run app/frontend/apps/desktop/pages/cose-atenciones` | **60/60** en 5 archivos |
+| Lint | `oxlint` sobre `cose-atenciones` + `layout/cose` + CSS | **0 errores, 0 avisos** (28 archivos) |
+| Type-check | `vue-tsc --noEmit` | Completo: **OOM** a 1,5 GB (entorno de 2,9 GB). Dirigido a `cose-atenciones` + `layout/cose`: **0 errores**; restan 2 diagnósticos preexistentes en `shared/plugins/directives/tooltip` por falta de `@types/node` |
+
+### 13.6 Límites
+
+- Verificación visual a 702 px; falta repetirla a 1366 px.
+- BCC no existe en el contrato de `ticket_articles`; solo CC.
+- Asignar a otro agente, Copiloto, Cliente 360, Diagnóstico FE, SLA real y build de producción siguen pendientes.
+- Los datos de prueba (ticket 40 y artículos 41–42) permanecen en la base local de desarrollo.
+
+---
+
+## 14. Verificación del 25/11/2026 (segunda tanda) — cierre y respuesta
+
+### 14.1 Reglas comprobadas
+
+| Regla | Implementación | Resultado |
+|---|---|---|
+| No responder si la atención está cerrada | `ticketCerrado` + `decidirEnvio({ ticketCerrado })` + `puedeEnviar` | Enviar deshabilitado con texto escrito; mensaje «La atención está cerrada. Reábala…» |
+| Nota interna permitida en cerrada | `puedeEnviar` solo aplica la barrera al modo «respuesta» | «Guardar nota» habilitada con texto |
+| Reabrir desde la fila de acciones | `reabrir()` → `PUT /tickets/:id` con el estado `open` | Ticket 40 volvió a `open`; aviso «Reapertura confirmado por Zammad» |
+| No cerrar sin clasificar ni dominio | `cambiarEstado()` bloquea destinos cerrados con `faltantesCierre` | Resolver no llamó a la API; guía visible |
+| Categorización exigida | `categoria_subcategoria` + `cose_categoria` | Ticket 40 tenía ambos vacíos → faltante «clasificacion» |
+| Dominio exigido | `normalizarDominio(ticket.dominio)` | Ticket 40 tenía `restaurant.pe` guardado → sin faltante de dominio |
+
+### 14.2 Pasos ejecutados (ticket 40)
+
+1. Abrir `/desktop/cose/atenciones/40` con el ticket `open`, sin clasificar y con dominio guardado.
+2. Pulsar «Resolver»: aparece la guía «No se puede cerrar todavía. Falta: Clasificar la atención (botón «Categorizar»)” y el ticket sigue `open`.
+3. Pulsar «Categorizar» desde la guía: seleccionar `OPERATIVO` → `Caída del servidor` y guardar. API: `categoria_subcategoria=caída_del_servidor`, `cose_categoria=OPERATIVO`. La guía desaparece sola.
+4. Pulsar «Resolver» y aceptar la confirmación (sobrescrita en la automatización): API `state_id=4` (`closed`). El compositor pasa a «Responder cerrada», oculta «Modo pruebas» y muestra «Reabrir».
+5. Escribir texto en modo respuesta: Enviar sigue deshabilitado. Cambiar a «Nota interna»: «Guardar nota» habilitado.
+6. Pulsar «Reabrir»: `state_id=2` (`open`), desaparece «Reabrir», reaparece «Modo pruebas» y Enviar se habilita con el texto previo.
+7. Abrir el ticket **39** (ya cerrado) solo para leer: misma presentación; **no se modificó**.
+
+### 14.3 Datos de estado usados
+
+`GET /api/v1/ticket_states?expand=true` devuelve `state_type`: `new`, `open`, `pending reminder`, `closed`, `merged` y `pending action`. El detector considera cerrados `closed`, `merged` y `removed`, con fallback al nombre.
+
+### 14.4 Pruebas automatizadas
+
+- `vitest run app/frontend/apps/desktop/pages/cose-atenciones` → **60/60** (5 archivos). Nuevos casos: `decidirEnvio` con ticket cerrado, `esEstadoCerrado` por tipo y por nombre, `requisitosDeCierre` en cuatro combinaciones.
+- `oxlint` sobre `cose-atenciones`, `layout/cose` y el tema → **0 errores, 0 avisos**.
+- `vue-tsc` completo → OOM por memoria; dirigido al módulo → **0 errores en archivos C.O.S.E.** (quedan los 2 diagnósticos de `shared/plugins/directives/tooltip` por falta de `@types/node`).
+
+### 14.5 Límites
+
+- Estas barreras son de cliente (vista y composable). La API REST o la UI nativa pueden cerrar/respuesta igual.
+- No se añadió bloqueo en servidor ni trigger de Zammad.
+- No se envió correo en esta tanda; el ticket 40 quedó abierto y con la clasificación de prueba.
+
+---
+
+## 15. Verificación del 25/11/2026 (tercera tanda) — dominio de negocio
+
+### 15.1 Corrección aplicada a datos de prueba
+
+- Ticket **91007**: `dominio="gmail.com"` → `dominio="demo.restaurant.pe"`, con validación previa del número y del valor original. Autorizado porque son datos de prueba.
+
+### 15.2 Regla verificada en navegador (ticket 40)
+
+| Paso | Resultado |
+|---|---|
+| Ticket abierto, clasificado y con `dominio=restaurant.pe` | «Resolver» muestra la guía: «Vincular el dominio de negocio (subdominio de restaurant.pe)» |
+| Guardar `gmail.com` desde el chip | Rechazado: «Dominio de negocio no válido… El correo del remitente no define el vínculo»; el editor permanece abierto |
+| Guardar `demo.restaurant.pe` | Aviso «Dominio confirmado por Zammad»; chip `demo.restaurant.pe`; guía desaparece; API confirma `dominio=demo.restaurant.pe` |
+| Dominio inferido del correo | Ya no se muestra: no aparece «Dominio del correo» en la interfaz |
+
+### 15.3 Reglas puras cubiertas
+
+- `dominioNegocioValido`: acepta `demo.restaurant.pe`, `cliente.restaurant.pe`, `uno.dos.restaurant.pe`; rechaza `restaurant.pe`, `gmail.com`, `demo.restaurant.com.pe`, `demo.restaurant.pe.mx` y valores nulos.
+- `requisitosDeCierre`: `gmail.com` y la raíz `restaurant.pe` cuentan como faltante de dominio.
+
+### 15.4 Calidad
+
+- `vitest run app/frontend/apps/desktop/pages/cose-atenciones` → **66/66** (5 archivos; se retiraron las pruebas de `dominioDeCliente` y se añadieron las de dominio de negocio, saneado HTML e imágenes).
+- `oxlint` → **0 errores, 0 avisos**.
+- `vue-tsc` dirigido al módulo → **0 errores en archivos C.O.S.E.**
+- No se envió correo ni se modificó ningún ticket de cliente real.
+
+### 15.5 Alcance
+
+Es texto libre con sufijo `.restaurant.pe`; no hay catálogo de subdominios conectado. El dominio del correo no se guarda en otro campo. El bloqueo sigue siendo de cliente (vista C.O.S.E.).
+
+---
+
+## 16. Verificación del 26/11/2026 — visualización
+
+| Cambio | Comprobación automatizada |
+|---|---|
+| Tipografía +2,5 px | 118 reglas `font-size` del tema actualizadas; cuerpo 12,5 → 15 px, base 11 → 13,5 px |
+| HTML saneado | 4 pruebas nuevas: conserva `p/b`, elimina `script/style`, rechaza `onclick` y `javascript:`, bloquea imágenes remotas, desenrolla etiquetas desconocidas |
+| Miniaturas | 2 pruebas nuevas: reconoce PNG/JPG/JPEG/GIF/WebP; excluye SVG, HTML, PDF y PFX |
+| Calidad | `vitest` **66/66**, `oxlint` 0 errores, `stylelint` 0 errores, type-check dirigido 0 errores en el módulo |
+
+**Bloqueo de entorno para la revisión visual final:** tras el reinicio del servidor, la SPA queda en «Loading failed, please try again later» y una petición del navegador a `/api/v1/users/me` devuelve 400 sin cuerpo, mientras `curl` al mismo endpoint responde correctamente. Los módulos compilados por Vite contienen `msg-toggle`, `vista-previa` y `htmlSeguro`, pero **no se pudo confirmar en pantalla** el render ni la carga de la miniatura. Queda pendiente repetir esa comprobación con el navegador reconectado.

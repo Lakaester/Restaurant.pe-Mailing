@@ -4,6 +4,13 @@ import { describe, expect, it } from 'vitest'
 
 import { decidirEnvio, modoEnvio, VARIABLE_ENVIO } from '../politicaEnvio.ts'
 
+const abierta = {
+  modo: 'habilitado' as const,
+  texto: 'hola',
+  destinatario: 'a@b.pe',
+  ticketCerrado: false,
+}
+
 describe('barrera de salida de correo', () => {
   it('solo se habilita con el valor exacto', () => {
     expect(modoEnvio(undefined)).toBe('bloqueado')
@@ -14,14 +21,21 @@ describe('barrera de salida de correo', () => {
   })
 
   it('bloquea aunque haya destinatario y texto', () => {
-    const decision = decidirEnvio({ modo: 'bloqueado', texto: 'hola', destinatario: 'a@b.pe' })
+    const decision = decidirEnvio({ ...abierta, modo: 'bloqueado' })
     expect(decision.permitido).toBe(false)
     expect(decision.motivo).not.toBeNull()
   })
 
   it('con barrera levantada, exige destinatario y texto', () => {
-    expect(decidirEnvio({ modo: 'habilitado', texto: 'hola', destinatario: null }).permitido).toBe(false)
-    expect(decidirEnvio({ modo: 'habilitado', texto: '  ', destinatario: 'a@b.pe' }).permitido).toBe(false)
-    expect(decidirEnvio({ modo: 'habilitado', texto: 'hola', destinatario: 'a@b.pe' }).permitido).toBe(true)
+    expect(decidirEnvio({ ...abierta, destinatario: null }).permitido).toBe(false)
+    expect(decidirEnvio({ ...abierta, texto: '  ' }).permitido).toBe(false)
+    expect(decidirEnvio(abierta).permitido).toBe(true)
+  })
+
+  it('no permite responder una atención cerrada aunque todo lo demás esté listo', () => {
+    const decision = decidirEnvio({ ...abierta, ticketCerrado: true })
+    expect(decision.permitido).toBe(false)
+    expect(decision.motivo).toContain('cerrada')
+    expect(decision.motivo).toContain('Reábala')
   })
 })
